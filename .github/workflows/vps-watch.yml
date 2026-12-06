@@ -1,0 +1,123 @@
+name: vps-watch
+
+on:
+  schedule:
+    # 每 10 分钟一次。GitHub 的定时任务可能延迟 5-15 分钟，想更频繁改成 "*/5 * * * *"
+    - cron: "*/10 * * * *"
+  workflow_dispatch:   # 也可以手动点一下立刻跑
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-watch
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 恢复上次的库存状态（记住「上次是缺货还是有货」）
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: vpswatch-state-${{ github.run_id }}
+          restore-keys: vpswatch-state-
+
+      - name: 配置通知渠道
+        env:
+          # 方式 A（推荐）：手机推送。令牌只有「发消息」权限，读不到任何东西。
+          #   Secret: WEBHOOK_TYPE = bark / serverchan / pushplus
+          #   Secret: WEBHOOK_URL  = 对应的令牌/地址
+          VPSWATCH_WEBHOOK_TYPE: ${{ secrets.WEBHOOK_TYPE }}
+          VPSWATCH_WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          # 方式 B：邮件。Secret: SMTP_USER / SMTP_PASS / MAIL_TO
+          VPSWATCH_SMTP_USER: ${{ secrets.SMTP_USER }}
+          VPSWATCH_SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          VPSWATCH_MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: |
+          # 仓库里不放 config.json（已在 .gitignore），这里按 Secret 自动生成
+          python - <<'PY'
+          import os
+          from vpswatch.config import load_config, save_config
+
+          cfg = load_config("config.json")
+          email, webhook = cfg["notify"]["email"], cfg["notify"]["webhook"]
+          user = os.environ.get("VPSWATCH_SMTP_USER", "")
+
+          if os.environ.get("VPSWATCH_WEBHOOK_URL"):
+              webhook["enabled"] = True
+              webhook["url"] = ""      # 令牌只从环境变量拿，不落进文件
+              email["enabled"] = False
+              email["password"] = ""
+              print("通知方式：手机推送（" + str(os.environ.get("VPSWATCH_WEBHOOK_TYPE") or "generic") + "）")
+          elif user:
+              domain = user.rsplit("@", 1)[-1].lower()
+              host, port, use_ssl = {
+                  "qq.com": ("smtp.qq.com", 465, True),
+                  "vip.qq.com": ("smtp.qq.com", 465, True),
+                  "foxmail.com": ("smtp.qq.com", 465, True),
+                  "163.com": ("smtp.163.com", 465, True),
+                  "126.com": ("smtp.126.com", 465, True),
+                  "yeah.net": ("smtp.yeah.net", 465, True),
+                  "gmail.com": ("smtp.gmail.com", 587, False),
+                  "outlook.com": ("smtp-mail.outlook.com", 587, False),
+              }.get(domain, ("smtp.163.com", 465, True))
+              email.update({
+                  "enabled": True,
+                  "smtp_host": host,
+                  "smtp_port": port,
+                  "use_ssl": use_ssl,
+                  "starttls": not use_ssl,
+                  "password": "",   # 密码只从环境变量来，不写进文件
+              })
+              print(f"通知方式：邮件（{host}:{port}）")
+          else:
+              raise SystemExit("没有任何通知渠道：请配 WEBHOOK_URL，或 SMTP_USER/SMTP_PASS/MAIL_TO")
+          save_config(cfg, "config.json")
+          PY
+
+      - name: 手动触发时先发一条测试推送（定时运行不会发）
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VPSWATCH_WEBHOOK_TYPE: ${{ secrets.WEBHOOK_TYPE }}
+          VPSWATCH_WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          VPSWATCH_SMTP_USER: ${{ secrets.SMTP_USER }}
+          VPSWATCH_SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          VPSWATCH_MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python -m vpswatch test-push
+
+      - name: 自检 + 抓取 + 发提醒
+        env:
+          VPSWATCH_WEBHOOK_TYPE: ${{ secrets.WEBHOOK_TYPE }}
+          VPSWATCH_WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          VPSWATCH_SMTP_USER: ${{ secrets.SMTP_USER }}
+          VPSWATCH_SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          VPSWATCH_MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: |
+          python -m selftest
+          python -m vpswatch run --once
+
+      - name: 保存状态
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: vpswatch-state-${{ github.run_id }}
+
+      - name: 上传面板（可在 Actions 页面下载查看）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deals
+          path: |
+            data/deals.html
+            data/deals.csv
+          if-no-files-found: ignore
