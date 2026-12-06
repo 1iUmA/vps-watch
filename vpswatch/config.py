@@ -63,7 +63,7 @@ _ENV_EMAIL = {
     "from_addr": "VPSWATCH_MAIL_FROM",
 }
 _ENV_TO = "VPSWATCH_MAIL_TO"
-_ENV_WEBHOOK = "VPSWATCH_WEBHOOK"
+_ENV_WEBHOOK = "VPSWATCH_WEBHOOK_URL"
 
 
 def deep_merge(base: dict, override: dict) -> dict:
