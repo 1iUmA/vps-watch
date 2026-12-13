@@ -34,7 +34,7 @@ DEFAULTS: dict = {
             "subject_prefix": "[VPS补货]",
         },
         "webhook": {"enabled": False, "type": "generic", "url": ""},
-        "cooldown_minutes": {"restock": 45, "new": 720, "price_drop": 720},
+        "cooldown_minutes": {"restock": 45, "restock_missed": 60, "new": 720, "price_drop": 720},
         "send_initial_digest": True,
         "max_items_per_mail": 25,
     },

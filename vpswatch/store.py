@@ -77,7 +77,7 @@ class Store:
         for off in offers:
             off.seen_at = ts
             prev = self.conn.execute(
-                "SELECT stock, annual_cny, min_annual_cny, first_seen FROM offers WHERE key=?",
+                "SELECT stock, annual_cny, min_annual_cny, first_seen, last_restock FROM offers WHERE key=?",
                 (off.key,),
             ).fetchone()
 
@@ -105,6 +105,17 @@ class Store:
                 ):
                     changes.append(
                         {"kind": "price_up", "offer": off, "prev_price": prev["annual_cny"]}
+                    )
+                # 漏报兜底：定时任务跑晚了，货已经卖完，但页面上「上次补货」的时间变了。
+                # 这种情况也告诉你「刚补过、已售罄」，而不是一片安静。
+                if (
+                    prev["last_restock"]
+                    and off.last_restock
+                    and prev["last_restock"] != off.last_restock
+                    and off.stock != STOCK_IN
+                ):
+                    changes.append(
+                        {"kind": "restock_missed", "offer": off, "prev_last": prev["last_restock"]}
                     )
             else:
                 changes.append({"kind": "new", "offer": off, "prev_stock": None})
@@ -144,6 +155,8 @@ class Store:
             return f"{base} 降价（原 ≈¥{ch['prev_price']:.0f}）"
         if ch["kind"] == "price_up":
             return f"{base} 涨价（原 ≈¥{ch['prev_price']:.0f}）"
+        if ch["kind"] == "restock_missed":
+            return f"{base} 刚补过货但已售罄（上次补货 {ch['prev_last'][5:16].replace('T', ' ')} → 现在）"
         return f"{base} 新收录"
 
     def add_event(self, kind: str, key: str, message: str, payload: dict | None = None, ts: str | None = None) -> None:

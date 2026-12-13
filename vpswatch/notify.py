@@ -79,7 +79,8 @@ def build_bodies(items: list[dict], cfg: dict, extra_note: str = "") -> tuple[st
     {html_lib.escape(off.original_text)}</div></td>
   <td style="padding:10px 12px;border-bottom:1px solid #eee;white-space:nowrap">
     <a href="{html_lib.escape(off.buy_url or '#')}" style="background:#6547d9;color:#fff;
-      padding:6px 12px;border-radius:8px;text-decoration:none;font-size:13px">去下单</a></td>
+      padding:6px 12px;border-radius:8px;text-decoration:none;font-size:13px">
+      {'去看看' if it['kind'] == 'restock_missed' else '去下单'}</a></td>
 </tr>"""
         )
 
@@ -100,7 +101,8 @@ def build_bodies(items: list[dict], cfg: dict, extra_note: str = "") -> tuple[st
     {''.join(rows_html)}
   </table>
   <p style="color:#999;font-size:12px;margin-top:14px">价格/库存来自商家官网（经 vpsding.com 汇总），下单前请以官网页面为准。
-  想卖完前抢到，建议 5 分钟内完成付款。</p>
+  想卖完前抢到，建议 5 分钟内完成付款。<br>
+  看到「刚补过·已售罄」说明定时任务跑晚了、错过了窗口——这条只是提醒你下次盯紧点。</p>
 </div></body></html>"""
     return "\n".join(text_lines), html_doc
 
@@ -203,7 +205,11 @@ def send_webhook(cfg: dict, subject: str, text: str) -> tuple[bool, str]:
             raw = resp.read()
         return _interpret_response(kind, raw)
     except Exception as exc:  # noqa: BLE001
-        return False, f"{type(exc).__name__}: {exc}"
+        msg = f"{type(exc).__name__}: {exc}"
+        token = str(w.get("url") or "")
+        if len(token) >= 6 and token in msg:
+            msg = msg.replace(token, "***")  # 别把令牌写进日志
+        return False, msg
 
 
 def _interpret_response(kind: str, raw: bytes) -> tuple[bool, str]:

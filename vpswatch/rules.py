@@ -8,6 +8,7 @@ from .model import Offer, STOCK_IN
 
 KIND_LABEL = {
     "restock": "补货",
+    "restock_missed": "刚补过·已售罄",
     "new": "新收录",
     "price_drop": "降价",
     "soldout": "售罄",
@@ -70,7 +71,7 @@ def decide_alerts(changes: Iterable[dict], cfg: dict, store, verbose: bool = Fal
     for ch in changes:
         kind = ch["kind"]
         off: Offer = ch["offer"]
-        if kind not in ("restock", "price_drop", "new"):
+        if kind not in ("restock", "price_drop", "new", "restock_missed"):
             continue
 
         matched, reason = match_filter(off, cfg)
@@ -79,10 +80,9 @@ def decide_alerts(changes: Iterable[dict], cfg: dict, store, verbose: bool = Fal
             if verbose:
                 print(f"  · 跳过 {off.merchant} {off.plan}：{reason}")
             continue
-        if kind == "new" and matched is False and watched:
-            pass
-        # 缺货的东西通知了也没用，统一要求「现在是有的」
-        if off.stock != STOCK_IN:
+        # 缺货的东西通知了也没用，统一要求「现在是有的」；
+        # 但「刚补过又卖完」这种，本来就是缺货状态，要放行
+        if kind != "restock_missed" and off.stock != STOCK_IN:
             if verbose:
                 print(f"  · 跳过 {off.merchant} {off.plan}：当前无货")
             continue
