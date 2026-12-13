@@ -13,6 +13,8 @@ KIND_LABEL = {
     "price_drop": "降价",
     "soldout": "售罄",
     "price_up": "涨价",
+    "digest": "在售",
+    "waiting": "等补货",
 }
 
 

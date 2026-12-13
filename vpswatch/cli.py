@@ -34,7 +34,7 @@ __version__ = "1.0.0"
 
 
 def scan_once(cfg: dict, store: Store, send: bool = True, verbose: bool = True,
-              dry_run: bool = False, explain: bool = False) -> dict:
+              dry_run: bool = False, explain: bool = False, digest: bool = False) -> dict:
     started = datetime.now().astimezone()
     rates = fx.get_rates(cfg, store)
     pages = list(cfg["sources"].get("vpsding_pages") or []) + list(
@@ -97,6 +97,14 @@ def scan_once(cfg: dict, store: Store, send: bool = True, verbose: bool = True,
     if alerts and send and not dry_run:
         max_items = int(cfg["notify"].get("max_items_per_mail", 25))
         sent = dispatch(alerts[:max_items], cfg, store, note=note)
+    elif digest and send and not dry_run:
+        # 日报模式：这一次没抓到补货，就发一份「当前行情摘要」，保证每天都有一条有用信息
+        items, subject = build_digest(offers, cfg)
+        if items:
+            sent = dispatch(items, cfg, store,
+                            note="定时行情摘要：在售的列在下面，没货的告诉你哪些在等。", subject=subject)
+        elif verbose:
+            print("\n  （行情摘要：预算内一款都没有，不发消息）")
 
     # ---- 落盘报表
     html_path = resolve(cfg, cfg["storage"]["report_html"])
@@ -166,6 +174,27 @@ def scan_once(cfg: dict, store: Store, send: bool = True, verbose: bool = True,
     return stats
 
 
+def build_digest(offers: list[Offer], cfg: dict) -> tuple[list[dict], str]:
+    """把「现在有货且在预算内」和「在预算内但缺货」各挑几条，组成一条行情摘要。"""
+    from .report import build_rows
+
+    rows = build_rows(offers, cfg)
+    in_stock = [r["offer"] for r in rows if r["in_budget"] and r["offer"].stock == STOCK_IN]
+    waiting = [r["offer"] for r in rows if r["in_budget"] and r["offer"].stock != STOCK_IN]
+
+    items = [{"kind": "digest", "offer": o, "prev": {}} for o in in_stock[:8]]
+    items += [{"kind": "waiting", "offer": o, "prev": {}} for o in waiting[:6]]
+
+    if in_stock:
+        cheapest = min(o.annual_cny for o in in_stock if o.annual_cny is not None)
+        subject = f"[VPS行情] {len(in_stock)} 款在售，最低 ¥{cheapest:.0f}/年"
+    else:
+        subject = f"[VPS行情] 暂无在售，{len(waiting)} 款在等补货"
+    if not items:  # 连等待的都没有
+        items = [{"kind": "waiting", "offer": o, "prev": {}} for o in []]
+    return items, subject
+
+
 def run_loop(cfg: dict, store: Store, interval: int, once: bool = False) -> None:
     while True:
         try:
@@ -192,7 +221,8 @@ def cmd_scan(args, cfg: dict) -> int:
     store = Store(resolve(cfg, cfg["storage"]["db"]))
     try:
         scan_once(cfg, store, send=not args.no_notify, dry_run=args.dry_run,
-                  explain=getattr(args, "verbose", False))
+                  explain=getattr(args, "verbose", False),
+                  digest=getattr(args, "digest", False))
     finally:
         store.close()
     return 0
@@ -383,6 +413,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--no-notify", action="store_true", help="只抓不发通知")
     s.add_argument("--dry-run", action="store_true", help="不发通知（等同 --no-notify，兼容用）")
     s.add_argument("-v", "--verbose", action="store_true", help="逐个说明为什么跳过某款套餐")
+    s.add_argument("--digest", action="store_true",
+                   help="这一次没抓到补货时，也发一份「当前行情摘要」（日报模式）")
     s.set_defaults(func=cmd_scan)
 
     r = sub.add_parser("run", help="常驻监控（默认每 5 分钟）")

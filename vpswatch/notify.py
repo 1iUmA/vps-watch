@@ -29,6 +29,16 @@ def _offer_line(off: Offer) -> str:
     return " | ".join(parts)
 
 
+BUTTON = {
+    "restock": "去下单",
+    "new": "去下单",
+    "price_drop": "去下单",
+    "digest": "去下单",
+    "restock_missed": "去看看",
+    "waiting": "官网查看",
+}
+
+
 def build_subject(items: list[dict], cfg: dict) -> str:
     prefix = cfg["notify"]["email"].get("subject_prefix") or "[VPS]"
     if not items:
@@ -80,7 +90,7 @@ def build_bodies(items: list[dict], cfg: dict, extra_note: str = "") -> tuple[st
   <td style="padding:10px 12px;border-bottom:1px solid #eee;white-space:nowrap">
     <a href="{html_lib.escape(off.buy_url or '#')}" style="background:#6547d9;color:#fff;
       padding:6px 12px;border-radius:8px;text-decoration:none;font-size:13px">
-      {'去看看' if it['kind'] == 'restock_missed' else '去下单'}</a></td>
+      {BUTTON.get(it['kind'], '去下单')}</a></td>
 </tr>"""
         )
 
@@ -240,9 +250,9 @@ def _interpret_response(kind: str, raw: bytes) -> tuple[bool, str]:
     return False, f"code={code} {msg}".strip()
 
 
-def dispatch(items: list[dict], cfg: dict, store, note: str = "") -> dict:
+def dispatch(items: list[dict], cfg: dict, store, note: str = "", subject: str | None = None) -> dict:
     """发送通知并记账。返回 {'email': (ok, err), 'webhook': (ok, err)}"""
-    subject = build_subject(items, cfg)
+    subject = subject or build_subject(items, cfg)
     text, html_doc = build_bodies(items, cfg, note)
     results = {}
     email_cfg = cfg.get("notify", {}).get("email", {})
